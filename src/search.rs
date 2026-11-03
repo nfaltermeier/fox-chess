@@ -1194,7 +1194,7 @@ impl<'a> Searcher<'a> {
                     &mut self.root_killers,
                 );
 
-                let penalty = -(draft as i16) * (draft as i16);
+                let penalty = draft as i16 * -4;
                 for sqm in searched_quiet_moves {
                     update_histories(board, self.history_table, sqm, penalty, &mut relevant_cont_histories);
                 }
