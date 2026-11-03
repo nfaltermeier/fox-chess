@@ -30,6 +30,7 @@ mod pretty_print_stats;
 mod repetition_tracker;
 mod search;
 mod staged_move_generator;
+mod stats;
 mod time_management;
 mod transposition_table;
 mod uci;
