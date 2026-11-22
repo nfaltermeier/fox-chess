@@ -10,9 +10,10 @@ Now uses an efficiently updatable neural network (NNUE) for evaluation, which is
 ## Rating
 | Version | CCRL 40/15 | CCRL Blitz | Biggest additions |
 |---------|------------|------------|-------------------|
-| v1.2    |            | Est. 3060  | Static eval correction histories, adjusting fp and rfp, multithreading support |
-| v1.1    | 2876       |            | Singular extensions, mobility eval, and fixing history using ply instead of depth |
-| v1.0    | 2727       |            | |
+| v2.0    |            | Est. 3495  | NNUE evaluation |
+| v1.2    | 3022       | 3035       | Static eval correction histories, adjusting fp and rfp, multithreading support |
+| v1.1    | 2881       |            | Singular extensions, mobility eval, and fixing history using ply instead of depth |
+| v1.0    | 2734       |            | |
 
 ## Uci Options
 * Hash: Sets the transposition table size in MiB (Mebibytes). Must be at least 1. Default is 128.
