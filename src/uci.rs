@@ -476,7 +476,11 @@ impl<'a> UciInterface {
             None => "".to_string(),
         };
 
-        format!("{} {}", build_info.profile, commit)
+        if build_info.profile.eq_ignore_ascii_case("release") {
+            commit
+        } else {
+            format!("{} {}", build_info.profile, commit)
+        }
     }
 }
 
