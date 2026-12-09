@@ -16,19 +16,6 @@ const OUTPUT_BUCKET_COUNT: usize = 8;
 // Network files will be downloaded by the build script and NEURAL_NETWORK env variable will be set by the build script.
 pub static NNUE: Network = unsafe { std::mem::transmute(*include_bytes!(concat!("../", env!("NEURAL_NETWORK")))) };
 
-#[inline]
-/// Square Clipped ReLU - Activation Function.
-/// Range is 0.0 .. 1.0 (in other words, 0 to QA*QA quantized).
-/// Implements Lizard screlu as described by https://asteri.sm/files/2024-06-01-nnue#lizard-simd-for-squared-clipped-relu
-/// With notes based on their description
-fn screlu_mul(x: i16, w: i16) -> i32 {
-    let clamped = x.clamp(0, QA);
-    // Will not overflow because max(clamped) = 255 [QA] and max(w) = 127
-    // because weights are clamped to [-1.98, 1.98] by the optimizer. round(1.98 * 64 [QB]) = 127.
-    let intermediate = clamped * w;
-    intermediate as i32 * clamped as i32
-}
-
 /// This is the quantised format that bullet outputs.
 #[repr(C)]
 pub struct Network {
@@ -53,23 +40,12 @@ impl Network {
     /// calculated hidden layer (done efficiently during makemoves).
     #[inline]
     pub fn evaluate(&self, us: &Accumulator, them: &Accumulator, board: &Board) -> i16 {
-        // Initialise output.
-        let mut output = 0;
-
         let output_bucket_index =
             (board.occupancy.count_ones().min(32) as usize - 2) / (32usize.div_ceil(OUTPUT_BUCKET_COUNT));
 
         let bucket_output_weights = &self.output_weights[output_bucket_index];
 
-        // Side-To-Move Accumulator -> Output.
-        for (&input, &weight) in us.vals.iter().zip(&bucket_output_weights[..HIDDEN_SIZE]) {
-            output += screlu_mul(input, weight);
-        }
-
-        // Not-Side-To-Move Accumulator -> Output.
-        for (&input, &weight) in them.vals.iter().zip(&bucket_output_weights[HIDDEN_SIZE..]) {
-            output += screlu_mul(input, weight);
-        }
+        let mut output = screlu_and_apply_weights(us, them, bucket_output_weights);
 
         // Reduce quantization from QA * QA * QB to QA * QB.
         output /= QA as i32;
@@ -77,13 +53,154 @@ impl Network {
         // Add bias.
         output += i32::from(self.output_biases[output_bucket_index]);
 
-        // Aptarget_ply eval scale.
+        // Apply eval scale.
         output *= SCALE;
 
         // Remove quantisation altogether.
         output /= QA as i32 * QB;
 
         output as i16
+    }
+}
+
+/// Screlu - Square Clipped ReLU is the activation function.
+/// Screlu produces results in the range of 0.0 to 1.0 (in other words, 0 to QA*QA quantized).
+/// After activating, multiplies the result by the weight, ending in QA * QA * QB quantization.
+/// Implements Lizard screlu as described by https://asteri.sm/files/2024-06-01-nnue#lizard-simd-for-squared-clipped-relu
+fn screlu_and_apply_weights(us: &Accumulator, them: &Accumulator, weights: &[i16; 2 * HIDDEN_SIZE]) -> i32 {
+    let us_weights = &weights[..HIDDEN_SIZE];
+    let them_weights = &weights[HIDDEN_SIZE..];
+
+    cfg_select! {
+        all(target_arch = "x86_64", target_feature = "avx512bw", target_feature = "avx512f") => {
+            use std::arch::x86_64::*;
+
+            unsafe {
+                let max_value = _mm512_set1_epi16(QA);
+                let zero = _mm512_set1_epi16(0);
+                let screlu_mul_vecs = |values: __m512i, weights: __m512i, acc: __m512i| -> __m512i {
+                    let maxed = _mm512_min_epi16(values, max_value);
+                    let clamped = _mm512_max_epi16(maxed, zero);
+
+                    let intermediate = _mm512_mullo_epi16(clamped, weights);
+
+                    // I thought I should use _mm512_dpwssd_epi32 here for avx512vnni, but it is slower than autovec.
+                    // When not using pgo it is actually faster than autovec, but these separate adds are still even faster.
+                    let product_sums = _mm512_madd_epi16(intermediate, clamped);
+                    _mm512_add_epi32(product_sums, acc)
+                };
+
+                let (us_chunks, uc_remainder) = us.vals.as_chunks::<32>();
+                let (us_weights_chunks, uw_remainder) = us_weights.as_chunks::<32>();
+
+                assert_eq!(uc_remainder.len(), 0);
+                assert_eq!(uw_remainder.len(), 0);
+                assert_eq!(us_chunks.len(), us_weights_chunks.len());
+
+                let (them_chunks, tc_remainder) = them.vals.as_chunks::<32>();
+                let (them_weights_chunks, tw_remainder) = them_weights.as_chunks::<32>();
+
+                assert_eq!(tc_remainder.len(), 0);
+                assert_eq!(tw_remainder.len(), 0);
+                assert_eq!(them_chunks.len(), them_weights_chunks.len());
+
+                assert_eq!(us_chunks.len(), them_chunks.len());
+
+                let mut result1 = _mm512_set1_epi32(0);
+                let mut result2 = _mm512_set1_epi32(0);
+
+                for i in 0..us_chunks.len() {
+                    let us_vals = _mm512_load_epi32(us_chunks[i].as_ptr().cast());
+                    let us_weights = _mm512_load_epi32(us_weights_chunks[i].as_ptr().cast());
+
+                    result1 = screlu_mul_vecs(us_vals, us_weights, result1);
+
+                    let them_vals = _mm512_load_epi32(them_chunks[i].as_ptr().cast());
+                    let them_weights = _mm512_load_epi32(them_weights_chunks[i].as_ptr().cast());
+
+                    result2 = screlu_mul_vecs(them_vals, them_weights, result2);
+                }
+
+                result1 = _mm512_add_epi32(result1, result2);
+
+                _mm512_reduce_add_epi32(result1)
+            }
+        },
+        all(target_arch = "x86_64", target_feature = "avx2") => {
+            use std::arch::x86_64::*;
+
+            unsafe {
+                let max_value = _mm256_set1_epi16(QA);
+                let zero = _mm256_set1_epi16(0);
+                let screlu_mul_vecs = |values: __m256i, weights: __m256i, acc: __m256i| -> __m256i {
+                    let maxed = _mm256_min_epi16(values, max_value);
+                    let clamped = _mm256_max_epi16(maxed, zero);
+
+                    let intermediate = _mm256_mullo_epi16(clamped, weights);
+
+                    let product_sums = _mm256_madd_epi16(intermediate, clamped);
+                    _mm256_add_epi32(product_sums, acc)
+                };
+
+                let (us_chunks, uc_remainder) = us.vals.as_chunks::<16>();
+                let (us_weights_chunks, uw_remainder) = us_weights.as_chunks::<16>();
+
+                assert_eq!(uc_remainder.len(), 0);
+                assert_eq!(uw_remainder.len(), 0);
+                assert_eq!(us_chunks.len(), us_weights_chunks.len());
+
+                let (them_chunks, tc_remainder) = them.vals.as_chunks::<16>();
+                let (them_weights_chunks, tw_remainder) = them_weights.as_chunks::<16>();
+
+                assert_eq!(tc_remainder.len(), 0);
+                assert_eq!(tw_remainder.len(), 0);
+                assert_eq!(them_chunks.len(), them_weights_chunks.len());
+
+                assert_eq!(us_chunks.len(), them_chunks.len());
+
+                let mut result1 = _mm256_set1_epi32(0);
+                let mut result2 = _mm256_set1_epi32(0);
+
+                for i in 0..us_chunks.len() {
+                    let us_vals = _mm256_load_si256(us_chunks[i].as_ptr().cast());
+                    let us_weights = _mm256_load_si256(us_weights_chunks[i].as_ptr().cast());
+
+                    result1 = screlu_mul_vecs(us_vals, us_weights, result1);
+
+                    let them_vals = _mm256_load_si256(them_chunks[i].as_ptr().cast());
+                    let them_weights = _mm256_load_si256(them_weights_chunks[i].as_ptr().cast());
+
+                    result2 = screlu_mul_vecs(them_vals, them_weights, result2);
+                }
+
+                result1 = _mm256_add_epi32(result1, result2);
+
+                let results_arr: [i32; 8] = std::mem::transmute(result1);
+                results_arr.iter().sum()
+            }
+        },
+        _ => {
+            fn screlu_mul_scalar(x: i16, w: i16) -> i32 {
+                let clamped = x.clamp(0, QA);
+                // Will not overflow because max(clamped) = 255 [QA] and max(w) = 127
+                // because weights are clamped to [-1.98, 1.98] by the optimizer. round(1.98 * 64 [QB]) = 127.
+                let intermediate = clamped * w;
+                intermediate as i32 * clamped as i32
+            }
+
+            let mut output = 0;
+            // Side-To-Move Accumulator -> Output.
+            for (&input, &weight) in us.vals.iter().zip(us_weights) {
+                output += screlu_mul_scalar(input, weight);
+            }
+
+            // Not-Side-To-Move Accumulator -> Output.
+            for (&input, &weight) in them.vals.iter().zip(them_weights) {
+                output += screlu_mul_scalar(input, weight);
+            }
+
+            output
+        }
     }
 }
 

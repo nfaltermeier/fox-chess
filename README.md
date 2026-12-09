@@ -25,7 +25,7 @@ Now uses an efficiently updatable neural network (NNUE) for evaluation, which is
 * UCI_ShowWDL: Controls whether the estimated likelyhood of winning, losing, or drawing is included in `info` prints. Uses the engine's internal WDL model. Default is disabled (false).
 
 ## Prerequisites for Building
-The MSRV is currently 1.88. Using the latest version is probably best. I'm using 1.95.0 currently.
+The MSRV is currently 1.95. Using the latest version is probably best.
 
 To create a PGO optimized build (recommended) you will need the `llvm-profdata` binary which can be installed with:
 ```
@@ -59,7 +59,7 @@ Based on the supported features of the computer you are building for, you should
 |Features|Target|
 |--------|-------|
 |AVX512|x86-64-v4|
-|AVX2 and BMI2|x86-64-v3|
+|AVX2 and BMI2 (relatively modern CPUs)|x86-64-v3|
 |POPCNT|x86-64-v2|
 
 Replace `<target>` in the below command with the target above based on the computer's supported features
