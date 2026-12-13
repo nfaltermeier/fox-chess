@@ -75,6 +75,17 @@ pub struct DatagenArgs {
     /// Unfiltered
     #[arg(long)]
     target_positions: Option<u64>,
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    enable_draw_adj: bool,
+    /// How many full game moves to wait until a draw can be declared
+    #[arg(long, default_value_t = 40)]
+    draw_adj_move_number: u16,
+    /// How many half moves in score range until a draw is declared
+    #[arg(long, default_value_t = 10)]
+    draw_adj_move_count: u16,
+    /// abs(score) that both sides must give for a draw to be declared
+    #[arg(long, default_value_t = 20)]
+    draw_adj_score: u16,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -103,6 +114,11 @@ struct InitialDatagenStats {
     intial_games: u64,
     time_from_previous_sessions: Duration,
     start_time: Instant,
+}
+
+#[derive(Default)]
+struct AdjudicationData {
+    moves_in_draw_range: u16,
 }
 
 pub fn start_new_datagen(args: &DatagenArgs) {
@@ -325,7 +341,9 @@ fn run_datagen_thread(threadnum: u16, sync: &Arc<Sync>, args: &DatagenArgs) {
             game.add_move(chosen_move.unwrap().to_viri_move(), NO_EVAL);
         }
 
-        let current_outcome = check_for_end_of_game(&fc_board, &mut repetitions);
+        let mut adj_data = AdjudicationData::default();
+
+        let current_outcome = check_for_end_of_game(&fc_board, &mut repetitions, &adj_data, args);
         if current_outcome != GameOutcome::Ongoing {
             game_moves_vec = Vec::new();
             mem::swap(&mut game.moves, &mut game_moves_vec);
@@ -379,11 +397,11 @@ fn run_datagen_thread(threadnum: u16, sync: &Arc<Sync>, args: &DatagenArgs) {
                 e1_tt.clear();
             }
 
-            make_and_record_move(&results, &stats, &mut fc_board, &mut repetitions, &mut game);
+            make_and_record_move(&results, &stats, &mut fc_board, &mut repetitions, &mut game, &mut adj_data, args);
         }
 
         let outcome = loop {
-            let current_outcome = check_for_end_of_game(&fc_board, &mut repetitions);
+            let current_outcome = check_for_end_of_game(&fc_board, &mut repetitions, &adj_data, args);
             if current_outcome != GameOutcome::Ongoing {
                 break current_outcome;
             }
@@ -420,7 +438,7 @@ fn run_datagen_thread(threadnum: u16, sync: &Arc<Sync>, args: &DatagenArgs) {
                 repetitions.clear();
             }
 
-            make_and_record_move(&results, &stats, &mut fc_board, &mut repetitions, &mut game);
+            make_and_record_move(&results, &stats, &mut fc_board, &mut repetitions, &mut game, &mut adj_data, args);
         };
 
         game.set_outcome(outcome);
@@ -470,7 +488,7 @@ fn run_datagen_thread(threadnum: u16, sync: &Arc<Sync>, args: &DatagenArgs) {
     }
 }
 
-fn check_for_end_of_game(board: &Board, repetitions: &mut RepetitionTracker) -> GameOutcome {
+fn check_for_end_of_game(board: &Board, repetitions: &mut RepetitionTracker, adj: &AdjudicationData, args: &DatagenArgs) -> GameOutcome {
     let check_or_stalemate = board.is_checkmate_or_stalemate(repetitions);
     if check_or_stalemate != GameOutcome::Ongoing {
         return check_or_stalemate;
@@ -482,6 +500,8 @@ fn check_for_end_of_game(board: &Board, repetitions: &mut RepetitionTracker) -> 
         return GameOutcome::Draw(DrawType::Repetition);
     } else if board.is_insufficient_material() {
         return GameOutcome::Draw(DrawType::InsufficientMaterial);
+    } else if board.fullmove_counter >= args.draw_adj_move_number && adj.moves_in_draw_range >= args.draw_adj_move_count {
+        return GameOutcome::Draw(DrawType::Adjudication);
     }
 
     return GameOutcome::Ongoing;
@@ -493,6 +513,8 @@ fn make_and_record_move(
     board: &mut Board,
     repetitions: &mut RepetitionTracker,
     game: &mut Game,
+    adj: &mut AdjudicationData,
+    args: &DatagenArgs,
 ) {
     let score = if results.score >= MATE_THRESHOLD {
         i16::MAX
@@ -501,6 +523,13 @@ fn make_and_record_move(
     } else {
         results.score
     };
+
+    if args.enable_draw_adj && wdl::normalize_score(score, board).abs() as u16 <= args.draw_adj_score {
+        adj.moves_in_draw_range += 1;
+        // Positions with only 1 legal move are only searched to depth 1. These will not reset the moves_in_draw_range, but also don't count towards adjudication.
+    } else if stats.depth > 1 {
+        adj.moves_in_draw_range = 0;
+    }
 
     let white_relative_score = if board.white_to_move { score } else { -score };
 
