@@ -8,7 +8,7 @@ use crate::{
 const QA: i16 = 255;
 const QB: i32 = 64;
 const SCALE: i32 = 400;
-const HIDDEN_SIZE: usize = 512;
+const HIDDEN_SIZE: usize = 768;
 const OUTPUT_BUCKET_COUNT: usize = 8;
 
 // Based on the bullet inference example

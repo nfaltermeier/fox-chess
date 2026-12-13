@@ -393,5 +393,16 @@ LOS: 100.00 %, DrawRatio: 45.45 %, PairsRatio: 1.40
 Games: 2636, Wins: 741, Losses: 611, Draws: 1284, Points: 1383.0 (52.47 %)
 Ptnml(0-2): [27, 273, 599, 381, 38], WL/DD Ratio: 0.90
 LLR: 2.89 (100.1%) (-2.25, 2.89) [0.00, 5.00]
+```
 
+# Arctic
+* Arch: (768 -> 768)x2 -> 1x8
+
+```
+Results of engine1 vs engine2 (8+0.08, 1t, 16MB, UHO_Lichess_4852_v1.epd):
+Elo: 6.43 +/- 4.37, nElo: 11.05 +/- 7.51
+LOS: 99.80 %, DrawRatio: 46.53 %, PairsRatio: 1.12
+Games: 8214, Wins: 2165, Losses: 2013, Draws: 4036, Points: 4183.0 (50.93 %)
+Ptnml(0-2): [86, 948, 1911, 1052, 110], WL/DD Ratio: 0.88
+LLR: 2.91 (100.6%) (-2.25, 2.89) [0.00, 5.00]
 ```
