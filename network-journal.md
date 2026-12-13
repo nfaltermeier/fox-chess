@@ -318,7 +318,7 @@ LLR: -2.29 (-101.6%) (-2.25, 2.89) [0.00, 10.00]
 ```
 
 # Blanford-V4
-* Data: Add 265M positions (filtered) @ 5K hard nodes self-generated with Blanford-V2
+* Data: Add 265M positions (filtered) @ 5K soft nodes self-generated with Blanford-V2
 
 VS Blanford-V2
 ```
@@ -377,4 +377,21 @@ LOS: 100.00 %, DrawRatio: 45.51 %, PairsRatio: 1.35
 Games: 2896, Wins: 815, Losses: 683, Draws: 1398, Points: 1514.0 (52.28 %)
 Ptnml(0-2): [30, 306, 659, 408, 45], WL/DD Ratio: 0.93
 LLR: 2.91 (100.5%) (-2.25, 2.89) [0.00, 5.00]
+```
+
+# Pale-V2
+* Data: Add 322M positions (filtered) @ 5K soft nodes self-generated with Pale with a pre-filtering breakdown of
+    * 128M following previous settings
+    * 32M starting from positions in UHO_Lichess_4852_v1.epd (nElo: -10.01 +/- 10.32 @ 8+0.08) versus a net with 32M positions generated normally
+    * 32M with a low score threshold for draw adjudication (nElo: -5.00 +/- 7.96 @ 8+0.08). I didn't account for more positions getting filtered from this dataset, which may have caused the elo loss.
+    * 330M with a higher score threshold for draw adjudication (nElo: 3.74 +/- 4.22 @ 8+0.08) with 130M positions before filtering for net vs 128M positions generated normally. This will be my standard for datagen going forward.
+
+```
+Results of engine1 vs engine2 (8+0.08, 1t, 16MB, UHO_Lichess_4852_v1.epd):
+Elo: 17.15 +/- 7.78, nElo: 29.30 +/- 13.26
+LOS: 100.00 %, DrawRatio: 45.45 %, PairsRatio: 1.40
+Games: 2636, Wins: 741, Losses: 611, Draws: 1284, Points: 1383.0 (52.47 %)
+Ptnml(0-2): [27, 273, 599, 381, 38], WL/DD Ratio: 0.90
+LLR: 2.89 (100.1%) (-2.25, 2.89) [0.00, 5.00]
+
 ```

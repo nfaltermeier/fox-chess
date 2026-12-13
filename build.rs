@@ -2,7 +2,7 @@ use std::{env, fs, path::Path, process::Command};
 
 use quote::quote;
 
-const NEURAL_NETWORK_NAME: &str = "pale";
+const NEURAL_NETWORK_NAME: &str = "pale-v2";
 
 fn main() {
     build_info_build::build_script();
